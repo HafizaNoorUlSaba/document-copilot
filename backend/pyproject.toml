@@ -2,8 +2,31 @@
 name = "document-copilot-backend"
 version = "0.1.0"
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "alembic==1.20.1",
+    "fastapi==0.165.0",
+    "google-genai==3.6.1",
+    "httpx==0.28.1",
+    "pgvector==0.5.1",
+    "psycopg[binary]==3.3.9",
+    "pydantic==2.14.4",
+    "pydantic-ai==2.66.0",
+    "pydantic-settings==2.16.3",
+    "pylance==14.0.3",
+    "sentence-transformers==6.3.0",
+    "sqlalchemy==2.1.9",
+    "structlog==26.1.0",
+    "supabase==2.34.1",
+    "uvicorn[standard]==0.54.0",
+]
 
 [tool.uv]
 add-bounds = "exact"
 exclude-newer = "7 days"
+
+[dependency-groups]
+dev = [
+    "ipykernel==7.4.0",
+    "pytest==9.2.0",
+    "ruff==0.17.6",
+]
