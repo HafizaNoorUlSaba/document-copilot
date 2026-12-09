@@ -39,6 +39,8 @@ class Settings(BaseSettings):
 
     # CORS configuration
     allowed_origins: str = "http://localhost:8501,http://localhost:3000"
+    sqlalchemy_database_url: str = "postgresql://postgres.ajxcdktspqnsdpoptzik:NoorUlSaba1@aws-0-ap-northeast-1.pooler.supabase.com:5432/postgres"
+    
 
     @computed_field
     @property
