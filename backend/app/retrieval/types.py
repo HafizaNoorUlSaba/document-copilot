@@ -7,8 +7,9 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
-MAX_PASSAGE_EXCERPT_CHARS = 800
-MAX_AGENT_OUTPUT_CHARS = 12_000
+MAX_PASSAGE_EXCERPT_CHARS = 350
+MAX_AGENT_OUTPUT_CHARS = 1800
+MAX_PASSAGES_PER_SEARCH = 3
 
 
 class SearchFilters(BaseModel):
@@ -63,16 +64,27 @@ def _format_one_passage(passage: RetrievedPassage, *, include_neighbors: bool) -
     return "\n".join(lines)
 
 
-def format_passages_for_agent(passages: list[RetrievedPassage]) -> str:
-    """Bounded, grep-style text for PydanticAI tool responses."""
+
+def format_passages_for_agent(
+    passages: list[RetrievedPassage],
+) -> str:
+    """Return bounded, concise evidence for the agent."""
+
     if not passages:
         return "No matching passages found in the filing corpus."
 
-    blocks = [_format_one_passage(p, include_neighbors=True) for p in passages]
-    output = "\n\n".join(blocks)
-    if len(output) > MAX_AGENT_OUTPUT_CHARS:
-        output = (
-            output[:MAX_AGENT_OUTPUT_CHARS]
-            + f"\n... truncated to {len(passages)} passages."
+    blocks = [
+        _format_one_passage(
+            passage,
+            include_neighbors=False,
         )
+        for passage in passages
+    ]
+
+    output = "\n\n".join(blocks)
+
+    if len(output) > MAX_AGENT_OUTPUT_CHARS:
+        output = output[:MAX_AGENT_OUTPUT_CHARS] + "\n... output truncated."
+
     return output
+

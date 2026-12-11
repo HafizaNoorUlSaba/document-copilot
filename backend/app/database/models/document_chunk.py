@@ -5,9 +5,9 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, func
+from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, func, Computed
 from sqlalchemy import text as sql_text
-from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database.base import Base
@@ -61,3 +61,11 @@ class DocumentChunk(Base):
 
     document: Mapped[SourceDocument] = relationship(back_populates="chunks")
     citations: Mapped[list[MessageCitation]] = relationship(back_populates="chunk")
+search_vector: Mapped[Any] = mapped_column(
+    TSVECTOR,
+    Computed(
+        "to_tsvector('english'::regconfig, COALESCE(text, ''::text))",
+        persisted=True,
+    ),
+    nullable=True,
+)  

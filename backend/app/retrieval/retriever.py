@@ -27,7 +27,7 @@ class DocumentRetriever:
         filters: SearchFilters | None = None,
         top_k: int | None = None,
         candidate_k: int | None = None,
-        include_neighbors: bool = True,
+        include_neighbors: bool = False,
         session: Session | None = None,
     ) -> list[RetrievedPassage]:
         resolved_top_k = top_k if top_k is not None else settings.retrieval_top_k

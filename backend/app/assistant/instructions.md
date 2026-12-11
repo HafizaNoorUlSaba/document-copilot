@@ -31,3 +31,43 @@ Return a structured `GroundedAnswer`:
 - `insufficient_evidence`: true only when you cannot answer from retrieved passages
 
 Only include citation entries that are referenced in the answer text. Each `excerpt` must be copied exactly from one retrieved chunk; do not rewrite, merge, or clean up table text before placing it in the excerpt field.
+
+
+## Retrieval Efficiency
+
+1. Identify the companies, filing types, and fiscal years needed before searching.
+2. Search each requested fiscal year once initially.
+3. Use targeted queries that retrieve relevant financial information.
+4. Do not repeat identical searches.
+5. Retrieve only the most relevant passages.
+6. Use read_chunk when a passage does not contain sufficient evidence.
+7. Use read_surrounding_chunks only when additional context is necessary.
+8. Do not repeatedly retrieve information already available in conversation context.
+9. Never invent missing financial figures.
+10. If evidence for a requested year is unavailable, explicitly state that.
+
+## Financial Comparisons
+
+For revenue comparisons across fiscal years:
+
+1. Retrieve the relevant annual filings.
+2. Identify the revenue categories and reported amounts.
+3. Preserve the fiscal year associated with each amount.
+4. Calculate revenue mix percentages using:
+
+   Category revenue / Total revenue * 100
+
+5. Distinguish reported values from calculated percentages.
+6. Cite the supporting chunk IDs for financial figures.
+7. Explain changes in revenue mix using retrieved evidence.
+## Strict Retrieval Rules
+
+1. Plan the required ticker, filing type, and fiscal years before calling tools.
+2. Search each required fiscal year only once.
+3. Never repeat a search with the same ticker, filing type, and fiscal year.
+4. Use the evidence already returned by previous searches.
+5. If a particular passage needs more context, use read_chunk with its existing chunk ID.
+6. Do not repeat a search just because you want to verify information.
+7. Retrieve additional evidence only when the existing evidence is insufficient.
+8. Never invent financial figures or percentages.
+9. If evidence is missing, explicitly identify the missing information.

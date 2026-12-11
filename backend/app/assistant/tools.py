@@ -1,3 +1,4 @@
+
 """Bounded agent tools over the retrieval layer."""
 
 from __future__ import annotations
@@ -18,9 +19,20 @@ from app.database.documents import (
     get_chunks_by_ids,
     get_surrounding_chunks,
 )
+from pydantic import BaseModel, Field
 from app.database.models import DocumentChunk, SourceDocument
 from app.database.session import get_session
-from app.retrieval.types import RetrievedPassage, SearchFilters, format_passages_for_agent
+from app.retrieval.types import (
+    RetrievedPassage,
+    SearchFilters,
+    format_passages_for_agent,
+    MAX_PASSAGES_PER_SEARCH,
+)
+
+
+# ---------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------
 
 
 def _passage_from_chunk(
@@ -29,6 +41,8 @@ def _passage_from_chunk(
     *,
     fusion_score: float = 0.0,
 ) -> RetrievedPassage:
+    """Convert a database chunk into a RetrievedPassage."""
+
     return RetrievedPassage(
         chunk_id=chunk.id,
         document_id=chunk.document_id,
@@ -48,76 +62,156 @@ def _passage_from_chunk(
 
 
 def _parse_fiscal_years(raw: str | None) -> list[int] | None:
+    """Parse comma-separated fiscal years."""
+
     if not raw:
         return None
-    years = [int(part.strip()) for part in raw.split(",") if part.strip()]
+
+    try:
+        years = [
+            int(part.strip())
+            for part in raw.split(",")
+            if part.strip()
+        ]
+    except ValueError:
+        raise ValueError(
+            "fiscal_years must contain comma-separated integers."
+        )
+
     return years or None
+
+
+# ---------------------------------------------------------
+# Synchronous database / retrieval operations
+# ---------------------------------------------------------
 
 
 def _search_sync(
     deps: DocumentAgentDeps,
     query: str,
     *,
-    ticker: str | None,
-    form: str | None,
-    fiscal_years: str | None,
+    ticker: str | None = None,
+    form: str | None = None,
+    fiscal_years: str | None = None,
 ) -> list[RetrievedPassage]:
+    """Execute retrieval synchronously."""
+
     filters = SearchFilters(
         ticker=ticker,
         form=form,
         fiscal_years=_parse_fiscal_years(fiscal_years),
     )
-    return deps.retriever.search(query, filters=filters)
+
+    return deps.retriever.search(
+        query,
+        filters=filters,
+    )
 
 
-def _read_chunk_sync(deps: DocumentAgentDeps, chunk_id: UUID) -> RetrievedPassage | None:
+def _read_chunk_sync(
+    chunk_id: UUID,
+) -> RetrievedPassage | None:
+    """Read one chunk from the database."""
+
     with get_session() as session:
         result = get_chunk_with_document(session, chunk_id)
+
         if result is None:
             return None
+
         chunk, document = result
+
+        if document is None:
+            return None
+
         return _passage_from_chunk(chunk, document)
 
 
 def _read_chunks_sync(
-    deps: DocumentAgentDeps,
     chunk_ids: list[UUID],
 ) -> list[RetrievedPassage]:
+    """Read multiple chunks in one database session."""
+
     with get_session() as session:
-        chunks_by_id = get_chunks_by_ids(session, chunk_ids)
+        chunks_by_id = get_chunks_by_ids(
+            session,
+            chunk_ids,
+        )
+
         passages: list[RetrievedPassage] = []
+
+        # Preserve the order requested by the agent.
         for chunk_id in chunk_ids:
             chunk = chunks_by_id.get(chunk_id)
+
             if chunk is None or chunk.document is None:
                 continue
-            passages.append(_passage_from_chunk(chunk, chunk.document))
+
+            passages.append(
+                _passage_from_chunk(
+                    chunk,
+                    chunk.document,
+                )
+            )
+
         return passages
 
 
 def _read_surrounding_sync(
-    deps: DocumentAgentDeps,
     chunk_id: UUID,
     radius: int,
 ) -> list[RetrievedPassage]:
+    """Read an anchor chunk and its neighboring chunks."""
+
     with get_session() as session:
-        anchor = get_chunk_with_document(session, chunk_id)
+        anchor = get_chunk_with_document(
+            session,
+            chunk_id,
+        )
+
         if anchor is None:
             return []
-        anchor_chunk, _ = anchor
-        neighbor_chunks = get_surrounding_chunks(session, chunk_id, radius)
-        passages: list[RetrievedPassage] = []
+        
+        if anchor is None:
+            return []
+
+        anchor_chunk, anchor_document = anchor
+
+        if anchor_document is None:
+            return []
+
+        neighbor_chunks = get_surrounding_chunks(
+            session,
+            chunk_id,
+            radius,
+        )
+
+        passages = [
+            _passage_from_chunk(anchor_chunk, anchor_document)
+        ]
+
         for neighbor_chunk in neighbor_chunks:
             if neighbor_chunk.document is None:
                 continue
+
+            if neighbor_chunk.id == anchor_chunk.id:
+                continue
+
             passages.append(
-                _passage_from_chunk(neighbor_chunk, neighbor_chunk.document)
+                _passage_from_chunk(
+                    neighbor_chunk,
+                    neighbor_chunk.document,
+                )
             )
-        if anchor_chunk.document is not None:
-            passages.insert(
-                0,
-                _passage_from_chunk(anchor_chunk, anchor_chunk.document),
-            )
+
+        passages.sort(key=lambda passage: passage.chunk_index)
+
         return passages
+
+
+# ---------------------------------------------------------
+# Async execution wrapper
+# ---------------------------------------------------------
 
 
 async def _run_tool(
@@ -129,19 +223,35 @@ async def _run_tool(
     *args,
     **kwargs,
 ):
+    """Execute blocking retrieval/database operations in a thread."""
+
     emit_tool_start(deps, name, detail)
+
     started = time.perf_counter()
-    result = await asyncio.to_thread(functools.partial(fn, *args, **kwargs))
+
+    result = await asyncio.to_thread(
+        functools.partial(fn, *args, **kwargs)
+    )
+
+    elapsed = time.perf_counter() - started
+
     if isinstance(result, list):
         summary = f"{len(result)} results"
     elif result is None:
         summary = "not found"
     else:
         summary = "1 result"
+
     report_progress(
-        f"tool {name} done ({summary}) in {time.perf_counter() - started:.2f}s"
+        f"tool {name} done ({summary}) in {elapsed:.2f}s"
     )
+
     return result
+
+
+# ---------------------------------------------------------
+# Pydantic AI tools
+# ---------------------------------------------------------
 
 
 async def search_filings(
@@ -151,7 +261,8 @@ async def search_filings(
     form: str | None = None,
     fiscal_years: str | None = None,
 ) -> str:
-    """Search SEC filings with hybrid retrieval. Optional filters: ticker, form, fiscal_years (comma-separated)."""
+    """Search SEC filings using hybrid retrieval."""
+
     filter_bits = [
         bit
         for bit in (
@@ -161,24 +272,35 @@ async def search_filings(
         )
         if bit
     ]
+
     detail = ", ".join(filter_bits) if filter_bits else "no filters"
-    passages = await _run_tool(
-        ctx.deps,
-        "search_filings",
-        detail,
-        _search_sync,
-        ctx.deps,
-        query,
-        ticker=ticker,
-        form=form,
-        fiscal_years=fiscal_years,
-    )
+
+    try:
+        passages = await _run_tool(
+            ctx.deps,
+            "search_filings",
+            detail,
+            _search_sync,
+            ctx.deps,
+            query,
+            ticker=ticker,
+            form=form,
+            fiscal_years=fiscal_years,
+        )
+    except ValueError as exc:
+        return f"Error: {exc}"
+
     ctx.deps.registry.register_many(passages)
+
     return format_passages_for_agent(passages)
 
 
-async def read_chunk(ctx: RunContext[DocumentAgentDeps], chunk_id: str) -> str:
-    """Read the full text of a specific document chunk by UUID."""
+async def read_chunk(
+    ctx: RunContext[DocumentAgentDeps],
+    chunk_id: str,
+) -> str:
+    """Read a specific document chunk by UUID."""
+
     try:
         parsed_id = UUID(chunk_id)
     except ValueError:
@@ -189,19 +311,25 @@ async def read_chunk(ctx: RunContext[DocumentAgentDeps], chunk_id: str) -> str:
         "read_chunk",
         f"chunk_id={chunk_id}",
         _read_chunk_sync,
-        ctx.deps,
         parsed_id,
     )
+
     if passage is None:
         return f"Error: chunk {chunk_id} not found."
 
     ctx.deps.registry.register(passage)
+
     return format_passages_for_agent([passage])
 
 
-async def read_chunks(ctx: RunContext[DocumentAgentDeps], chunk_ids: list[str]) -> str:
-    """Read the full text of multiple document chunks in one call."""
+async def read_chunks(
+    ctx: RunContext[DocumentAgentDeps],
+    chunk_ids: list[str],
+) -> str:
+    """Read multiple document chunks in one call."""
+
     parsed_ids: list[UUID] = []
+
     for chunk_id in chunk_ids:
         try:
             parsed_ids.append(UUID(chunk_id))
@@ -216,13 +344,14 @@ async def read_chunks(ctx: RunContext[DocumentAgentDeps], chunk_ids: list[str]) 
         "read_chunks",
         f"count={len(parsed_ids)}",
         _read_chunks_sync,
-        ctx.deps,
         parsed_ids,
     )
+
     if not passages:
         return "Error: none of the requested chunks were found."
-
+    passages = passages[:MAX_PASSAGES_PER_SEARCH]
     ctx.deps.registry.register_many(passages)
+
     return format_passages_for_agent(passages)
 
 
@@ -231,15 +360,19 @@ async def read_surrounding_chunks(
     chunk_id: str,
     radius: int | None = None,
 ) -> str:
-    """Read chunks before and after a given chunk within the same filing."""
+    """Read a chunk and surrounding chunks from the same filing."""
+
     try:
         parsed_id = UUID(chunk_id)
     except ValueError:
         return f"Error: invalid chunk_id {chunk_id!r}."
 
     resolved_radius = (
-        radius if radius is not None else settings.retrieval_neighbor_radius
+        radius
+        if radius is not None
+        else settings.retrieval_neighbor_radius
     )
+
     if resolved_radius < 1:
         return "Error: radius must be 1 or greater."
 
@@ -248,12 +381,15 @@ async def read_surrounding_chunks(
         "read_surrounding_chunks",
         f"chunk_id={chunk_id} radius={resolved_radius}",
         _read_surrounding_sync,
-        ctx.deps,
         parsed_id,
         resolved_radius,
     )
+    # Limit context sent back to the LLM.
+    passages = passages[:2]
+
     if not passages:
         return f"Error: chunk {chunk_id} not found."
 
     ctx.deps.registry.register_many(passages)
+
     return format_passages_for_agent(passages)
