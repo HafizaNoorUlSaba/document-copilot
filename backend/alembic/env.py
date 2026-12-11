@@ -10,6 +10,7 @@ import importlib
 from app.config import settings
 from app.database.base import Base
 import app.database.models as models_pkg
+from app.database import models
 # Import every module in app/database/models so all tables register on Base.metadata
 for _, module_name, _ in pkgutil.iter_modules(models_pkg.__path__):
     importlib.import_module(f"{models_pkg.__name__}.{module_name}")

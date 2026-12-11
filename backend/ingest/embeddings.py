@@ -1,70 +1,79 @@
-"""Sentence Transformers embedding generation for document chunks."""
+"""Embedding generation for document chunks (sentence-transformers)."""
 
 from __future__ import annotations
 
+import hashlib
+import math
+import re
 from functools import lru_cache
-
-from sentence_transformers import SentenceTransformer
+from typing import TYPE_CHECKING
 
 from app.config import settings
 
-EMBED_BATCH_SIZE = 32  # 512-token inputs are heavy on CPU; 100 can spike memory
+if TYPE_CHECKING:
+    from sentence_transformers import SentenceTransformer
 
-# (query_prefix, document_prefix) per model family
-_PREFIXES: dict[str, tuple[str, str]] = {
-    "bge": ("Represent this sentence for searching relevant passages: ", ""),
-    "e5": ("query: ", "passage: "),
-}
+# Small batches are faster on CPU and keep memory flat.
+EMBED_BATCH_SIZE = 32
 
-
-def _prefixes_for(model_name: str) -> tuple[str, str]:
-    name = model_name.lower()
-    for key, prefixes in _PREFIXES.items():
-        if key in name:
-            return prefixes
-    return "", ""
+_TOKEN_RE = re.compile(r"\w+")
 
 
 @lru_cache(maxsize=1)
-def get_model() -> SentenceTransformer:
+def _get_model() -> "SentenceTransformer":
+    """Load the model once per process (loading takes several seconds)."""
+    from sentence_transformers import SentenceTransformer
+
+    hf_token = settings.HF_TOKEN.get_secret_value() or None
     model = SentenceTransformer(
-        settings.sentence_transformer_model,
+        settings.embedding_model,
         device=settings.embedding_device,
+        token=hf_token,
     )
+    # Must match the chunk size used in chunking.py (256 for all-MiniLM-L6-v2).
     model.max_seq_length = settings.embedding_max_seq_length
     return model
 
 
-def _encode(texts: list[str], batch_size: int) -> list[list[float]]:
-    model = get_model()
-    raw = model.encode(
-        texts,
-        batch_size=batch_size,
-        convert_to_numpy=True,
-        normalize_embeddings=settings.normalize_embeddings,
-        show_progress_bar=False,
-    )
-    vectors = raw.tolist()
-
-    expected = settings.embedding_dimensions or model.get_sentence_embedding_dimension()
-    if vectors and len(vectors[0]) != expected:
-        raise ValueError(f"Expected embedding dimension {expected}, got {len(vectors[0])}")
-    return vectors
+def _hash_embed(text: str, dims: int) -> list[float]:
+    """Deterministic feature-hashing embedding. For tests only, not semantic."""
+    vec = [0.0] * dims
+    for token in _TOKEN_RE.findall(text.lower()):
+        digest = hashlib.blake2b(token.encode("utf-8"), digest_size=8).digest()
+        value = int.from_bytes(digest, "big")
+        sign = 1.0 if (value >> 63) & 1 else -1.0
+        vec[value % dims] += sign
+    norm = math.sqrt(sum(x * x for x in vec))
+    if norm > 0:
+        vec = [x / norm for x in vec]
+    return vec
 
 
-def embed_documents(texts: list[str], *, batch_size: int = EMBED_BATCH_SIZE) -> list[list[float]]:
-    """Embed chunk text (ChunkRecord.text) at ingest time."""
+def embed_texts(
+    texts: list[str], *, batch_size: int = EMBED_BATCH_SIZE
+) -> list[list[float]]:
     if not texts:
         return []
-    _, doc_prefix = _prefixes_for(settings.sentence_transformer_model)
-    return _encode([doc_prefix + t for t in texts], batch_size)
 
+    if settings.embedding_provider == "hash":
+        dims = settings.embedding_dim_hash
+        return [_hash_embed(text, dims) for text in texts]
 
-def embed_query(query: str) -> list[float]:
-    """Embed a user question at search time."""
-    query_prefix, _ = _prefixes_for(settings.sentence_transformer_model)
-    return _encode([query_prefix + query], batch_size=1)[0]
+    expected_dims = settings.embedding_dimensions
+    model = _get_model()
 
+    actual_dims = model.get_sentence_embedding_dimension()
+    if actual_dims != expected_dims:
+        raise ValueError(
+            f"{settings.embedding_model} outputs {actual_dims} dimensions, "
+            f"but EMBEDDING_DIMENSIONS is {expected_dims}"
+        )
 
-# Backwards compatibility with existing callers
-embed_texts = embed_documents
+    embeddings = model.encode(
+        texts,
+        batch_size=batch_size,
+        normalize_embeddings=settings.normalize_embeddings,
+        convert_to_numpy=True,
+        show_progress_bar=False,
+    )
+    return embeddings.tolist()

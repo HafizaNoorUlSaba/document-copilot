@@ -5,8 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 
 from pydantic_ai import Agent, UsageLimits
-from pydantic_ai.models.openai import OpenAIChatModel
-from pydantic_ai.providers.openai import OpenAIProvider
+from pydantic_ai.models.groq import GroqModel
+from pydantic_ai.providers.groq import GroqProvider
 
 from app.assistant.deps import DocumentAgentDeps
 from app.assistant.outputs import GroundedAnswer
@@ -28,9 +28,9 @@ _document_agent: Agent[DocumentAgentDeps, GroundedAnswer] | None = None
 def get_document_agent() -> Agent[DocumentAgentDeps, GroundedAnswer]:
     global _document_agent
     if _document_agent is None:
-        model = OpenAIChatModel(
-            settings.openai_chat_model,
-            provider=OpenAIProvider(api_key=settings.openai_api_key),
+        model = GroqModel(
+            settings.groq_chat_model,
+            provider=GroqProvider(api_key=settings.groq_api_key),
         )
         _document_agent = Agent(
             model,
@@ -45,15 +45,15 @@ def get_document_agent() -> Agent[DocumentAgentDeps, GroundedAnswer]:
 def run_document_agent(query: str, deps: DocumentAgentDeps) -> GroundedAnswer:
     emit_agent_start(
         deps,
-        model=settings.openai_chat_model,
-        request_limit=settings.openai_agent_request_limit,
+        model= settings.groq_chat_model,
+        request_limit=settings.groq_agent_request_limit,
     )
     result = get_document_agent().run_sync(
         query,
         deps=deps,
-        usage_limits=UsageLimits(request_limit=settings.openai_agent_request_limit),
+        usage_limits=UsageLimits(request_limit=settings.groq_agent_request_limit),
     )
-    usage = result.usage
+    usage = result.usage()
     emit_agent_done(
         deps,
         requests=usage.requests or 0,

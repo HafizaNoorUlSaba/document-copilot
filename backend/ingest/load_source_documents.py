@@ -10,7 +10,7 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.database.models import SourceDocument
+from app.database.models.source_document import SourceDocument
 
 # Params: edit these, then run `uv run python -m ingest.load_source_documents`
 MARKDOWN_DIR = Path(__file__).resolve().parents[2] / "data" / "markdown"
